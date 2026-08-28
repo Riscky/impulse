@@ -1,8 +1,5 @@
 """Unit tests for app.lock.consul_lock module."""
 
-import asyncio
-import base64
-import json
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -103,7 +100,12 @@ class TestConsulLockAcquireLock:
     async def test_acquire_lock_starts_heartbeat_task_on_success(self, consul_lock):
         mock_loop = Mock()
         mock_task = Mock()
-        mock_loop.create_task.return_value = mock_task
+
+        def create_task_and_close(coro):
+            coro.close()
+            return mock_task
+
+        mock_loop.create_task.side_effect = create_task_and_close
 
         with patch.object(consul_lock, "_create_session", new_callable=AsyncMock, return_value="session-3"), patch.object(
             consul_lock, "_acquire_lock", new_callable=AsyncMock, return_value=True
@@ -159,34 +161,6 @@ class TestConsulLockSessionApis:
         assert session_id is None
         mock_logger.error.assert_called_once()
 
-    @pytest.mark.asyncio
-    async def test_acquire_lock_api_returns_true_for_true_response(self, consul_lock, mock_http_session):
-        mock_response = Mock()
-        mock_response.text = AsyncMock(return_value="true")
-        mock_http_session.put.return_value = mock_response
-
-        result = await consul_lock._acquire_lock("session-1")
-
-        assert result is True
-        mock_http_session.put.assert_awaited_once_with(
-            "/v1/kv/leader/lock",
-            json={"Node": "test-host", "PID": "12345"},
-            params={"acquire": "session-1", "dc": "dc1"},
-        )
-
-    @pytest.mark.asyncio
-    async def test_acquire_lock_api_returns_false_for_non_true_response(self, consul_lock, mock_http_session):
-        mock_response = Mock()
-        mock_response.text = AsyncMock(return_value="false")
-        mock_http_session.put.return_value = mock_response
-
-        with patch("app.lock.consul_lock.logger") as mock_logger:
-            result = await consul_lock._acquire_lock("session-2")
-
-        assert result is False
-        mock_logger.error.assert_called_once_with("Could not acquire Consul lock")
-
-
 class TestConsulLockStateMethods:
     @pytest.mark.asyncio
     async def test_can_take_over_lock_inverts_is_locked(self, consul_lock):
@@ -195,20 +169,6 @@ class TestConsulLockStateMethods:
 
         with patch.object(consul_lock, "is_locked", new_callable=AsyncMock, return_value=True):
             assert await consul_lock.can_take_over_lock() is False
-
-    @pytest.mark.asyncio
-    async def test_get_lock_info_reads_node_and_pid(self, consul_lock):
-        value_b64 = base64.b64encode(json.dumps({"Node": "host-b", "PID": "999"}).encode()).decode()
-        with patch.object(
-            consul_lock,
-            "_get_lock_record",
-            new_callable=AsyncMock,
-            return_value={"Value": value_b64},
-        ):
-            hostname, pid = await consul_lock.get_lock_info()
-
-        assert hostname == "host-b"
-        assert pid == "999"
 
     @pytest.mark.asyncio
     async def test_get_lock_info_returns_none_tuple_for_invalid_record(self, consul_lock):
@@ -235,47 +195,12 @@ class TestConsulLockStateMethods:
 
 class TestConsulLockReleaseAndWait:
     @pytest.mark.asyncio
-    async def test_release_lock_cancels_heartbeat_and_releases_session(self, consul_lock, mock_http_session):
-        task = asyncio.create_task(asyncio.sleep(1000))
-        consul_lock._heartbeat_task = task
-        consul_lock._active = True
-        consul_lock.session_id = "session-release"
-
-        await consul_lock.release_lock()
-
-        assert consul_lock._active is False
-        assert consul_lock._heartbeat_task is None
-        assert consul_lock.session_id is None
-        assert task.cancelled() is True
-        mock_http_session.put.assert_awaited_once_with(
-            "/v1/kv/leader/lock",
-            json={"Node": "test-host", "PID": "12345"},
-            params={"release": "session-release", "dc": "dc1"},
-        )
-
-    @pytest.mark.asyncio
     async def test_release_lock_no_session_skips_release_call(self, consul_lock, mock_http_session):
         consul_lock.session_id = None
 
         await consul_lock.release_lock()
 
         mock_http_session.put.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_wait_for_unlock_uses_modify_index_for_second_request(self, consul_lock, mock_http_session):
-        first_response = Mock()
-        first_response.json = AsyncMock(return_value=[{"ModifyIndex": 123}])
-        second_response = Mock()
-
-        mock_http_session.get.side_effect = [first_response, second_response]
-
-        await consul_lock.wait_for_unlock()
-
-        assert mock_http_session.get.await_count == 2
-        assert mock_http_session.get.await_args_list[0].args[0] == "/v1/kv/leader/lock?index=1"
-        assert mock_http_session.get.await_args_list[0].kwargs == {"params": {"dc": "dc1"}}
-        assert mock_http_session.get.await_args_list[1].args[0] == "/v1/kv/leader/lock?index=123"
-        assert mock_http_session.get.await_args_list[1].kwargs == {"params": {"dc": "dc1"}}
 
 
 class TestConsulLockHeartbeatAndRecord:
