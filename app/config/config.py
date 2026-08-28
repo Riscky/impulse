@@ -31,6 +31,10 @@ class UnifiedConfig:
     def ui_config(self):
         return self.app.ui
 
+    @property
+    def state(self):
+        return self.app.state
+
 _config: UnifiedConfig | None = None
 
 
