@@ -67,7 +67,7 @@ class IncidentMigrator:
         migrated_data = self._migrate_data(incident_data, current_version, target_version)
         
         try:
-            with open(file_path, 'w') as f:
+            with get_environment_config().state.write_text(file_path) as f:
                 yaml.dump(migrated_data, f, NoAliasDumper, default_flow_style=False)
         except (OSError, PermissionError, FileNotFoundError) as e:
             logger.error(f'Failed to write migrated incident file {os.path.basename(file_path)}: {e}')
@@ -340,7 +340,12 @@ class IncidentMigrator:
         if old_path == new_path:
             return old_path
         logger.info(f'Renaming incident file {os.path.basename(old_path)} to {os.path.basename(new_path)}')
-        os.rename(old_path, new_path)
+
+        state = get_environment_config().state
+        with state.read_bytes(old_path) as r, state.write_bytes(new_path) as w:
+            w.write(r.read())
+        state.delete(old_path)
+
         return new_path
 
     @classmethod
@@ -422,16 +427,14 @@ def downgrade_incidents_only(version_arg: str | None = None) -> None:
     migrator = IncidentMigrator()
     logger.info(f'Downgrading incident files to {target_version}')
 
-    for path, _, files in os.walk(incidents_path):
-        for filename in files:
-            file_path = os.path.join(path, filename)
-            with open(file_path, 'r') as f:
-                content = yaml.load(f, Loader=yaml.CLoader)
-            current_version = content.get('version', 'v0.4')
+    for file_path in env_config.list_keys(incidents_path):
+        with env_config.state.read_bytes(file_path) as f:
+            content = yaml.load(f, Loader=yaml.CLoader)
+        current_version = content.get('version', 'v0.4')
 
-            if not IncidentMigrator._version_newer_than(current_version, target_version):
-                continue
+        if not IncidentMigrator._version_newer_than(current_version, target_version):
+            continue
 
-            migrator.migrate_file(file_path, content, current_version, target_version)
+        migrator.migrate_file(file_path, content, current_version, target_version)
 
     logger.info(f'Downgrade to {target_version} complete')

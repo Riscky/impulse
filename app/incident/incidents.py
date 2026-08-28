@@ -45,7 +45,7 @@ class Incidents:
             if incident and incident.is_frozen:
                 return
             del self.active_map[uuid]
-    
+
     def add(self, incident: Incident):
         self.uniq_ids[incident.uniq_id] = incident
         if (incident.status != 'closed' and incident.status != 'deleted') or incident.is_frozen:
@@ -55,7 +55,7 @@ class Incidents:
         self.remove_from_active_map(incident.uuid)
         try:
             incident_filename = incident.get_current_filename()
-            os.remove(incident_filename)
+            get_environment_config().state.delete(incident_filename)
         except (OSError, PermissionError, FileNotFoundError) as e:
             logger.error(f'Failed to delete incident file for uniq_id: {incident.uniq_id}: {e}')
 
@@ -90,37 +90,35 @@ class Incidents:
         config = get_config()
         env_config = get_environment_config()
         # Ensure the incidents directory exists or create it
-        if not os.path.exists(env_config.incidents_path):
+        if not env_config.state.exists(env_config.incidents_path):
             logger.info('Creating incidents directory')
-            os.makedirs(env_config.incidents_path)
+            env_config.state.ensure_dir(env_config.incidents_path)
         logger.info('Loading existing incidents')
 
         incidents = cls([])
         migrator = IncidentMigrator()
 
-        for path, _, files in os.walk(env_config.incidents_path):
-            for filename in files:
-                file_path = os.path.join(path, filename)
+        for file_path in env_config.state.list_keys(env_config.incidents_path):
+            file_path = str(file_path)
+            file_path = cls._migrate_file_if_needed(migrator, file_path)
 
-                file_path = cls._migrate_file_if_needed(migrator, file_path)
+            incident_config = IncidentConfig(
+                application_type=application_type,
+                application_url=application_url,
+                application_team=application_team
+            )
 
-                incident_config = IncidentConfig(
-                    application_type=application_type,
-                    application_url=application_url,
-                    application_team=application_team
-                )
-
-                incident_ = Incident.load(
-                    dump_file=file_path,
-                    incident_config=incident_config
-                )
-                if incident_.messenger_type == config.messenger.type.value:
-                    if incident_.status != 'deleted' or incident_.is_frozen:
-                        incidents.add(incident_)
-                    else:
-                        os.remove(file_path)
+            incident_ = Incident.load(
+                dump_file=file_path,
+                incident_config=incident_config
+            )
+            if incident_.messenger_type == config.messenger.type.value:
+                if incident_.status != 'deleted' or incident_.is_frozen:
+                    incidents.add(incident_)
                 else:
-                    logger.warning(f'Skipping incident {os.path.basename(file_path)}: messenger_type mismatch')
+                    env_config.state.delete(file_path)
+            else:
+                logger.warning(f'Skipping incident {os.path.basename(file_path)}: messenger_type mismatch')
 
         return incidents
 
@@ -134,13 +132,13 @@ class Incidents:
         Args:
             migrator: The IncidentMigrator instance
             file_path: Path to the incident file
-            
+
         Returns:
             Path to the incident file (may differ after filename migration)
         """
         config = get_config()
         try:
-            with open(file_path, 'r') as f:
+            with get_environment_config().state.read_text(file_path) as f:
                 content = yaml.load(f, Loader=yaml.CLoader)
                 current_version = content.get('version', 'v0.4')
 

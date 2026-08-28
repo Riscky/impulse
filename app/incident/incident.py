@@ -137,7 +137,7 @@ class Incident:
         steps = self._resolve_chain_steps(chains, chain_name)
         if steps is None:
             return
-            
+
         if not steps:
             logger.debug("Chain has no steps", extra={'chain': chain_name})
             return
@@ -250,7 +250,7 @@ class Incident:
     @classmethod
     def load(cls, dump_file: str, incident_config: IncidentConfig):
         config = get_config()
-        with open(dump_file, 'r') as f:
+        with get_environment_config().state.read_text(dump_file) as f:
             content = yaml.load(f, Loader=yaml.CLoader)
         incident_ = cls(
             payload=content.get('payload'),
@@ -298,7 +298,7 @@ class Incident:
     def dump(self):
         path = self.get_current_filename()
         try:
-            with open(path, 'w') as f:
+            with get_environment_config().state.write_text(path) as f:
                 yaml.dump(self.serialize(), f, NoAliasDumper, default_flow_style=False)
         except OSError as e:
             logger.error("Failed to write incident file", extra={'file': path, 'error': str(e)})
@@ -318,9 +318,9 @@ class Incident:
             group_labels = {}
             common_labels = {}
             common_annotations = {}
-        
+
         display_status = 'frozen' if self.is_frozen else self.status
-        
+
         data = {
             'uniq_id': self.uniq_id,
             'indicator': display_status,
