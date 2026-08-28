@@ -5,7 +5,9 @@ from fastapi import FastAPI
 
 from app.config.config import get_config
 from app.config.validation import MessengerType
+from app.lock.consul_lock import ConsulLock
 from app.lock.file_lock import FileLock
+from app.lock.lock import Lock
 from app.im.chain.ui_chains_store import ui_chains_store
 from app.im.channel_manager import ChannelManager
 from app.im.helpers import get_application
@@ -24,8 +26,23 @@ from app.signals import setup_sighup_handler
 from app.webhook import generate_webhooks
 
 
-async def _initialize_primary_server(fastapi_app: FastAPI, file_lock: FileLock) -> bool:
-    if not file_lock.acquire_lock():
+def _create_lock() -> Lock:
+    lock_config = getattr(get_config().app, "lock", None)
+    if lock_config and getattr(lock_config, "type", "file") == "consul":
+        consul_config = lock_config.consul
+        return ConsulLock(
+            host=consul_config.host,
+            port=consul_config.port,
+            scheme=consul_config.scheme,
+            token=consul_config.token,
+            dc=consul_config.datacenter,
+            lock_key=consul_config.lock_key,
+        )
+    return FileLock()
+
+
+async def _initialize_primary_server(fastapi_app: FastAPI, lock: Lock) -> bool:
+    if not lock.acquire_lock():
         logger.error("Failed to acquire lock")
         return False
 
@@ -38,7 +55,7 @@ async def _initialize_primary_server(fastapi_app: FastAPI, file_lock: FileLock) 
         return True
     except Exception:  # noqa: BLE001
         logger.error("Primary server initialization failed")
-        await file_lock.release_lock()
+        await lock.release_lock()
         return False
 
 
@@ -134,13 +151,13 @@ async def _cleanup_application_objects(fastapi_app: FastAPI, reload = False):
 async def lifespan(fastapi_app: FastAPI):
     setup_sighup_handler(fastapi_app, create_main_objects, _cleanup_application_objects)
 
-    file_lock = FileLock()
+    lock = _create_lock()
     shutdown_event = asyncio.Event()
 
-    can_take_over = file_lock.can_take_over_lock()
-    is_standby = file_lock.is_locked() and not can_take_over
+    can_take_over = lock.can_take_over_lock()
+    is_standby = lock.is_locked() and not can_take_over
 
-    fastapi_app.state.file_lock = file_lock
+    fastapi_app.state.file_lock = lock
     fastapi_app.state.is_standby = is_standby
     fastapi_app.state.queue_manager = None
     fastapi_app.state.queue = AsyncQueue()
@@ -149,20 +166,20 @@ async def lifespan(fastapi_app: FastAPI):
 
     if is_standby:
         logger.info("Another IMPulse instance is running, working as standby server")
-        hostname, pid = file_lock.get_lock_info()
+        hostname, pid = await lock.get_lock_info()
         STATUS.set(0)
         logger.debug("Lock held by another instance", extra={'hostname': hostname, 'pid': pid})
         logger.info('IMPulse started in standby mode')
-        unlock_task = asyncio.create_task(_wait_and_become_primary(shutdown_event, file_lock, fastapi_app))
+        unlock_task = asyncio.create_task(_wait_and_become_primary(shutdown_event, lock, fastapi_app))
     else:
         if can_take_over:
-            hostname, pid = file_lock.get_lock_info()
+            hostname, pid = await lock.get_lock_info()
             logger.debug("Taking over from dead process", extra={'hostname': hostname, 'pid': pid})
-        success = await _initialize_primary_server(fastapi_app, file_lock)
+        success = await _initialize_primary_server(fastapi_app, lock)
         if not success:
             logger.error('Primary server start failed, entering standby mode')
             fastapi_app.state.is_standby = True
-            unlock_task = asyncio.create_task(_wait_and_become_primary(shutdown_event, file_lock, fastapi_app))
+            unlock_task = asyncio.create_task(_wait_and_become_primary(shutdown_event, lock, fastapi_app))
         else:
             unlock_task = None
 
@@ -182,18 +199,18 @@ async def lifespan(fastapi_app: FastAPI):
 
     await _cleanup_application_objects(fastapi_app)
 
-    await file_lock.release_lock()
+    await lock.release_lock()
 
     logger.info('Shutdown complete')
 
 
-async def _wait_and_become_primary(shutdown_event, file_lock, fastapi_app):
+async def _wait_and_become_primary(shutdown_event, lock: Lock, fastapi_app):
     while not shutdown_event.is_set():
-        await file_lock.wait_for_unlock()
+        await lock.wait_for_unlock()
         if shutdown_event.is_set():
             break
         logger.info('Transitioning to primary server')
-        if await _initialize_primary_server(fastapi_app, file_lock):
+        if await _initialize_primary_server(fastapi_app, lock):
             break
         logger.error('Transition failed, retrying')
         try:

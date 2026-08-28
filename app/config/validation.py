@@ -38,6 +38,51 @@ class SortOrder(str, Enum):
     NONE = "none"
 
 
+class LockType(str, Enum):
+    """Supported lock backend types"""
+    FILE = "file"
+    CONSUL = "consul"
+
+
+class ConsulLockConfig(BaseModel):
+    """Consul lock backend settings"""
+    host: str = Field("127.0.0.1", description="Consul host")
+    port: int = Field(8500, description="Consul port")
+    scheme: Literal["http", "https"] = Field("http", description="Consul url scheme")
+    datacenter: str | None = Field(None, description="Consul datacenter")
+    token: str | None = Field(None, description="Consul ACL token")
+    lock_key: str = Field("service/impulse/leader", description="Consul KV key used for lock ownership")
+
+    @field_validator('host')
+    @classmethod
+    def validate_host(cls, v):
+        host = v.strip()
+        if not host:
+            raise ValueError("Consul host must not be empty")
+        return host
+
+    @field_validator('port')
+    @classmethod
+    def validate_port(cls, v):
+        if not 1 <= v <= 65535:
+            raise ValueError("Consul port must be between 1 and 65535")
+        return v
+
+    @field_validator('lock_key')
+    @classmethod
+    def validate_lock_key(cls, v):
+        lock_key = v.strip().lstrip('/')
+        if not lock_key:
+            raise ValueError("Consul lock_key must not be empty")
+        return lock_key
+
+
+class LockConfig(BaseModel):
+    """Primary/standby lock settings"""
+    type: LockType = Field(LockType.FILE, description="Lock backend type")
+    consul: ConsulLockConfig = Field(default_factory=lambda: ConsulLockConfig(), description="Consul lock settings")
+
+
 class BaseUser(BaseModel):
     def get(self, key: str) -> Any:
         return getattr(self, key)
@@ -488,13 +533,13 @@ class WebhookConfig(BaseModel):
         """Validate that data and json are mutually exclusive"""
         has_data = self.data and len(self.data) > 0
         has_json = self.json_payload is not None and (
-            (isinstance(self.json_payload, dict) and len(self.json_payload) > 0) or 
+            (isinstance(self.json_payload, dict) and len(self.json_payload) > 0) or
             (isinstance(self.json_payload, str) and len(self.json_payload.strip()) > 0)
         )
-        
+
         if has_data and has_json:
             raise ValueError("Cannot specify both 'data' and 'json' fields - use one or the other")
-        
+
         return self
 
 
@@ -508,6 +553,7 @@ class InhibitRule(BaseModel):
 class ImpulseConfig(BaseModel):
     """Main Impulse configuration"""
     general: GeneralConfig = Field(default_factory=GeneralConfig, description="General configuration")
+    lock: LockConfig = Field(default_factory=lambda: LockConfig(), description="Primary/standby lock configuration")
     messenger: ApplicationConfig = Field(..., description="Messenger configuration", discriminator='type')
     incident: IncidentConfig | None = Field(None, description="Incident configuration")
     route: RouteConfig | None = Field(None, description="Route configuration")
@@ -572,13 +618,13 @@ RouteConfig.model_rebuild()
 def validate_config(config_dict: dict) -> ImpulseConfig:
     """
     Validate configuration dictionary using Pydantic models.
-    
+
     Args:
         config_dict: Dictionary containing configuration data
-        
+
     Returns:
         ImpulseConfig: Validated configuration object
-        
+
     Raises:
         pydantic.ValidationError: If validation fails
     """

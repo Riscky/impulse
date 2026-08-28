@@ -40,7 +40,7 @@ class FileLock(Lock):
         self._pid = os.getpid()
         self._boot_id = self._get_boot_id()
 
-    def acquire_lock(self) -> bool:
+    async def acquire_lock(self) -> bool:
         """
         Attempt to acquire the lock.
 
@@ -90,7 +90,7 @@ class FileLock(Lock):
             logger.error(f"Lock acquisition failed: {e}")
             return False
 
-    def can_take_over_lock(self) -> bool:
+    async def can_take_over_lock(self) -> bool:
         """
         Check if we can immediately take over the lock from a dead process.
 
@@ -115,7 +115,7 @@ class FileLock(Lock):
         except (ValueError, OSError):
             return False
 
-    def get_lock_info(self) -> tuple[str | None, str | None]:
+    async def get_lock_info(self) -> tuple[str | None, str | None]:
         """
         Get information about the current lock holder.
 
@@ -131,7 +131,7 @@ class FileLock(Lock):
         except (ValueError, OSError):
             return None, None
 
-    def is_locked(self) -> bool:
+    async def is_locked(self) -> bool:
         """
         Check if the lock is currently held by any instance.
 
