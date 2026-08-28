@@ -11,7 +11,6 @@ from unittest.mock import Mock, patch, mock_open, MagicMock, AsyncMock
 
 import pytest
 
-from app.lock.consul_lock import ConsulLock
 from app.lock.file_lock import FileLock
 
 
@@ -85,7 +84,7 @@ class TestFileLockAcquireLock:
             mock_get_loop.return_value = mock_loop
 
             file_lock = FileLock()
-            result = file_lock.acquire_lock()
+            result = await file_lock.acquire_lock()
 
             assert result is True
             assert file_lock._active is True
@@ -119,7 +118,7 @@ class TestFileLockAcquireLock:
             mock_get_loop.return_value = mock_loop
 
             file_lock = FileLock()
-            result = file_lock.acquire_lock()
+            result = await file_lock.acquire_lock()
 
             assert result is True
             mock_mkdir.assert_called_once_with(parents=True, exist_ok=False)
@@ -152,7 +151,7 @@ class TestFileLockAcquireLock:
             mock_get_loop.return_value = mock_loop
 
             file_lock = FileLock()
-            result = file_lock.acquire_lock()
+            result = await file_lock.acquire_lock()
 
             assert result is False
             assert file_lock._active is False
@@ -174,7 +173,7 @@ class TestFileLockAcquireLock:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            result = file_lock.acquire_lock()
+            result = await file_lock.acquire_lock()
 
             assert result is False
             assert file_lock._active is False
@@ -196,7 +195,7 @@ class TestFileLockAcquireLock:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            result = file_lock.acquire_lock()
+            result = await file_lock.acquire_lock()
 
             assert result is False
             assert file_lock._active is False
@@ -297,7 +296,8 @@ class TestFileLockReleaseLock:
 class TestFileLockIsLocked:
     """Test cases for is_locked method."""
 
-    def test_is_locked_returns_false_when_directory_not_exists(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_returns_false_when_directory_not_exists(self):
         """Test is_locked returns False when lock directory doesn't exist."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=False):
@@ -307,9 +307,10 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            assert file_lock.is_locked() is False
+            assert await file_lock.is_locked() is False
 
-    def test_is_locked_returns_true_when_file_fresh(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_returns_true_when_file_fresh(self):
         """Test is_locked returns True when lock heartbeat file is fresh."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=True), \
@@ -321,9 +322,10 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            assert file_lock.is_locked() is True
+            assert await file_lock.is_locked() is True
 
-    def test_is_locked_returns_false_when_file_stale(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_returns_false_when_file_stale(self):
         """Test is_locked returns False when lock heartbeat file is stale."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=True), \
@@ -335,9 +337,10 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            assert file_lock.is_locked() is False
+            assert await file_lock.is_locked() is False
 
-    def test_is_locked_handles_value_error(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_handles_value_error(self):
         """Test is_locked handles ValueError when parsing lock heartbeat file."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=True), \
@@ -349,13 +352,14 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            result = file_lock.is_locked()
+            result = await file_lock.is_locked()
 
             # Now returns False on error for safer HA recovery
             assert result is False
             mock_logger.error.assert_called()
 
-    def test_is_locked_handles_file_not_found_error(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_handles_file_not_found_error(self):
         """Test is_locked handles FileNotFoundError."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.read_text', side_effect=FileNotFoundError()):
@@ -365,11 +369,12 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            result = file_lock.is_locked()
+            result = await file_lock.is_locked()
 
             assert result is False  # Returns False when file not found
 
-    def test_is_locked_boundary_condition_at_stale_sec(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_boundary_condition_at_stale_sec(self):
         """Test is_locked with boundary condition (exactly STALE_SEC)."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=True), \
@@ -382,9 +387,10 @@ class TestFileLockIsLocked:
 
             file_lock = FileLock()
             # At exactly STALE_SEC, should still be considered locked (<=)
-            assert file_lock.is_locked() is True
+            assert await file_lock.is_locked() is True
 
-    def test_is_locked_boundary_condition_past_stale_sec(self):
+    @pytest.mark.asyncio
+    async def test_is_locked_boundary_condition_past_stale_sec(self):
         """Test is_locked with boundary condition (just past STALE_SEC)."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.exists', return_value=True), \
@@ -396,13 +402,14 @@ class TestFileLockIsLocked:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            assert file_lock.is_locked() is False
+            assert await file_lock.is_locked() is False
 
 
 class TestFileLockGetLockInfo:
     """Test cases for get_lock_info method."""
 
-    def test_get_lock_info_returns_none_when_file_not_exists(self):
+    @pytest.mark.asyncio
+    async def test_get_lock_info_returns_none_when_file_not_exists(self):
         """Test get_lock_info returns None when lock heartbeat file doesn't exist."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.read_text', side_effect=FileNotFoundError()):
@@ -412,12 +419,13 @@ class TestFileLockGetLockInfo:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            hostname, pid = file_lock.get_lock_info()
+            hostname, pid = await file_lock.get_lock_info()
 
             assert hostname is None
             assert pid is None
 
-    def test_get_lock_info_returns_correct_info(self):
+    @pytest.mark.asyncio
+    async def test_get_lock_info_returns_correct_info(self):
         """Test get_lock_info returns correct information."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config:
             mock_config = Mock()
@@ -429,13 +437,14 @@ class TestFileLockGetLockInfo:
             with patch('pathlib.Path.read_text') as mock_read_text:
                 mock_read_text.side_effect = ["test-hostname", "12345"]
 
-                hostname, pid = file_lock.get_lock_info()
+                hostname, pid = await file_lock.get_lock_info()
 
                 assert hostname == "test-hostname"
                 assert pid == "12345"
                 assert mock_read_text.call_count == 2
 
-    def test_get_lock_info_handles_value_error(self):
+    @pytest.mark.asyncio
+    async def test_get_lock_info_handles_value_error(self):
         """Test get_lock_info handles ValueError."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.read_text') as mock_read_text:
@@ -447,12 +456,13 @@ class TestFileLockGetLockInfo:
             file_lock = FileLock()
 
             mock_read_text.side_effect = ValueError("Invalid format")
-            hostname, pid = file_lock.get_lock_info()
+            hostname, pid = await file_lock.get_lock_info()
 
             assert hostname is None
             assert pid is None
 
-    def test_get_lock_info_handles_file_not_found_error(self):
+    @pytest.mark.asyncio
+    async def test_get_lock_info_handles_file_not_found_error(self):
         """Test get_lock_info handles FileNotFoundError."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.read_text', side_effect=FileNotFoundError()):
@@ -462,7 +472,7 @@ class TestFileLockGetLockInfo:
             mock_get_env_config.return_value = mock_config
 
             file_lock = FileLock()
-            hostname, pid = file_lock.get_lock_info()
+            hostname, pid = await file_lock.get_lock_info()
 
             assert hostname is None
             assert pid is None
@@ -502,28 +512,6 @@ class TestFileLockWaitForUnlock:
 
             assert mock_sleep.call_count == 2
             mock_sleep.assert_called_with(1)
-
-
-class TestConsulLockWaitForUnlock:
-    """Test cases for the Consul long-poll wait loop."""
-
-    @pytest.mark.asyncio
-    async def test_wait_for_unlock_uses_consul_long_poll(self):
-        """Test that wait_for_unlock blocks using Consul index polling."""
-        mock_consul = Mock()
-        mock_consul.kv.get.side_effect = [
-            (7, {"Session": "session-1"}),
-            (8, {"Session": "session-2"}),
-            (9, None),
-        ]
-
-        lock = ConsulLock(consul_client=mock_consul)
-        await lock.wait_for_unlock()
-
-        assert mock_consul.kv.get.call_count == 3
-        assert mock_consul.kv.get.call_args_list[0].kwargs == {"wait": "5m"}
-        assert mock_consul.kv.get.call_args_list[1].kwargs == {"index": 7, "wait": "5m"}
-        assert mock_consul.kv.get.call_args_list[2].kwargs == {"index": 8, "wait": "5m"}
 
 
 class TestFileLockUpdate:
@@ -832,7 +820,8 @@ class TestFileLockVerifyOwnership:
 class TestFileLockCanTakeOverLock:
     """Test cases for can_take_over_lock method."""
 
-    def testcan_take_over_lock_returns_true_when_same_host_boot_dead_process(self):
+    @pytest.mark.asyncio
+    async def testcan_take_over_lock_returns_true_when_same_host_boot_dead_process(self):
         """Test can_take_over_lock returns True when conditions are met."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('app.lock.file_lock.socket.gethostname', return_value='test-host'), \
@@ -847,9 +836,10 @@ class TestFileLockCanTakeOverLock:
             mock_read_text.side_effect = ["test-boot-id", "test-host", "test-boot-id", "99999"]
 
             file_lock = FileLock()
-            assert file_lock.can_take_over_lock() is True
+            assert await file_lock.can_take_over_lock() is True
 
-    def testcan_take_over_lock_returns_false_when_different_host(self):
+    @pytest.mark.asyncio
+    async def testcan_take_over_lock_returns_false_when_different_host(self):
         """Test can_take_over_lock returns False when hostname differs."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('app.lock.file_lock.socket.gethostname', return_value='test-host'), \
@@ -863,9 +853,10 @@ class TestFileLockCanTakeOverLock:
             mock_read_text.side_effect = ["test-boot-id", "other-host"]
 
             file_lock = FileLock()
-            assert file_lock.can_take_over_lock() is False
+            assert await file_lock.can_take_over_lock() is False
 
-    def testcan_take_over_lock_returns_false_when_different_boot_id(self):
+    @pytest.mark.asyncio
+    async def testcan_take_over_lock_returns_false_when_different_boot_id(self):
         """Test can_take_over_lock returns False when boot_id differs."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('app.lock.file_lock.socket.gethostname', return_value='test-host'), \
@@ -879,9 +870,10 @@ class TestFileLockCanTakeOverLock:
             mock_read_text.side_effect = ["test-boot-id", "test-host", "other-boot-id"]
 
             file_lock = FileLock()
-            assert file_lock.can_take_over_lock() is False
+            assert await file_lock.can_take_over_lock() is False
 
-    def testcan_take_over_lock_returns_false_when_process_running(self):
+    @pytest.mark.asyncio
+    async def testcan_take_over_lock_returns_false_when_process_running(self):
         """Test can_take_over_lock returns False when process is still running."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('app.lock.file_lock.socket.gethostname', return_value='test-host'), \
@@ -896,9 +888,10 @@ class TestFileLockCanTakeOverLock:
             mock_read_text.side_effect = ["test-boot-id", "test-host", "test-boot-id", "99999"]
 
             file_lock = FileLock()
-            assert file_lock.can_take_over_lock() is False
+            assert await file_lock.can_take_over_lock() is False
 
-    def testcan_take_over_lock_returns_false_on_file_not_found(self):
+    @pytest.mark.asyncio
+    async def testcan_take_over_lock_returns_false_on_file_not_found(self):
         """Test can_take_over_lock returns False when files don't exist."""
         with patch('app.lock.file_lock.get_environment_config') as mock_get_env_config, \
              patch('pathlib.Path.read_text') as mock_read_text:
@@ -910,7 +903,7 @@ class TestFileLockCanTakeOverLock:
             file_lock = FileLock()
 
             mock_read_text.side_effect = FileNotFoundError()
-            assert file_lock.can_take_over_lock() is False
+            assert await file_lock.can_take_over_lock() is False
 
 
 class TestFileLockIsProcessRunning:

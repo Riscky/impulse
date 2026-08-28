@@ -36,7 +36,7 @@ class TestMainApplication:
             mock_scheduler = Mock()
             mock_scheduler.schedule_all_stored = AsyncMock()
             mock_scheduler_class.return_value = mock_scheduler
-            
+
             # Setup mock inhibition manager
             mock_inhibition_manager = Mock()
             mock_inhibition_manager.restore_from_incidents = Mock()
@@ -53,7 +53,7 @@ class TestMainApplication:
             mock_maintenance_manager.schedule_window_starts = AsyncMock()
             mock_maintenance_manager.broadcast_active_maintenance = AsyncMock()
             mock_maintenance_manager_class.return_value = mock_maintenance_manager
-            
+
             # Setup mock config
             mock_config = Mock()
             mock_config.messenger.type = MessengerType.SLACK
@@ -62,7 +62,7 @@ class TestMainApplication:
             mock_config.app.webhooks = Mock()
             mock_config.app.inhibit_rules = []
             mock_get_config.return_value = mock_config
-            
+
             # Setup mock environment config
             mock_env_config = Mock()
             mock_env_config.http_prefix = ""
@@ -163,7 +163,7 @@ class TestMainApplication:
         mock_config = Mock()
         mock_config.ui_config = True
         mock_get_config.return_value = mock_config
-        
+
         mock_env_config = Mock()
         mock_env_config.http_prefix = "/api/v1"
         mock_get_env_config.return_value = mock_env_config
@@ -193,12 +193,12 @@ class TestMainApplication:
 
             # Verify queue manager was started
             mock_app_dependencies['queue_manager'].start_processing.assert_called_once()
-            
+
             # Verify file lock was checked
             mock_app_dependencies['file_lock'].is_locked.assert_called_once()
             # Verify file lock was acquired
             mock_app_dependencies['file_lock'].acquire_lock.assert_called_once()
-        
+
         # After exiting context, verify cleanup
         # Note: unlock_task is None when not locked, so cancel is not called
         mock_app_dependencies['queue_manager'].stop_processing.assert_called_once()
@@ -207,42 +207,42 @@ class TestMainApplication:
     @pytest.mark.asyncio
     async def test_lifespan_startup_with_locked_file(self, mock_app_dependencies):
         """Test application startup when file lock is initially held."""
-        from app.file_lock import FileLock
-        
+        from app.lock.file_lock import FileLock
+
         app_mock = Mock()
         app_mock.state = Mock()
-        
+
         # Create a real FileLock but mock its methods
         with patch.object(FileLock, '__init__', lambda self: None):
             mock_file_lock = FileLock()
         mock_file_lock.lock_dir = Mock()
         mock_file_lock._active = False
         mock_file_lock._heartbeat_task = None
-        
+
         # Lock is held
         mock_file_lock.is_locked = Mock(return_value=True)
         mock_file_lock.can_take_over_lock = Mock(return_value=False)
-        mock_file_lock.get_lock_info = Mock(return_value=("other-host", "999"))
+        mock_file_lock.get_lock_info = AsyncMock(return_value=("other-host", "999"))
         mock_file_lock.acquire_lock = Mock(return_value=True)
         mock_file_lock.release_lock = AsyncMock()
-        
+
         # wait_for_unlock blocks until cancelled
         async def blocking_wait():
             await asyncio.Event().wait()  # Wait forever
         mock_file_lock.wait_for_unlock = blocking_wait
-        
+
         with patch('app.lifespan.FileLock', return_value=mock_file_lock), \
              patch('app.lifespan.logger') as mock_logger:
             async with main.lifespan(app_mock):
                 await asyncio.sleep(0.01)  # Let task start
-                
+
                 # Verify standby state is set
                 assert app_mock.state.is_standby is True
-                
+
                 # Verify log messages
                 mock_logger.info.assert_any_call("Another IMPulse instance is running, working as standby server")
                 mock_logger.info.assert_any_call("IMPulse started in standby mode")
-            
+
             # release_lock should not be called when in standby mode (we return early)
             mock_file_lock.release_lock.assert_not_called()
             # acquire_lock is not called when starting in standby mode
