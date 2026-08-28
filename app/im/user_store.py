@@ -1,5 +1,5 @@
 import asyncio
-import os
+import pathlib
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -17,14 +17,14 @@ USER_REFRESH_HOURS = 12
 
 class UserStore:
     """File-based user data storage in data/users/<user_id>.yml"""
-    
+
     def get(self, user_id: str) -> dict[str, Any] | None:
         file_path = self._get_user_file_path(user_id)
-        if not os.path.exists(file_path):
-            return None
         try:
-            with open(file_path, 'r') as f:
+            with get_environment_config().state.read_bytes(file_path) as f:
                 return yaml.load(f, Loader=yaml.CLoader)
+        except FileNotFoundError:
+            return None
         except (OSError, yaml.YAMLError) as e:
             logger.warning('Failed to read user file', extra={'user_id': user_id, 'error': str(e)})
             return None
@@ -39,19 +39,18 @@ class UserStore:
 
     def get_all(self) -> dict[str, dict[str, Any]]:
         users: dict[str, dict[str, Any]] = {}
-        if not os.path.exists(self._users_path):
-            return users
+        state = get_environment_config().state
 
-        for filename in os.listdir(self._users_path):
-            if not filename.endswith('.yml'):
+        for filename in state.list_keys(self._users_path):
+            if not filename.suffix != ".yml":
                 continue
-            user_id = filename[:-4]
+            user_id = filename.stem
             user_data = self.get(user_id)
             if user_data:
                 users[user_id] = user_data
 
         return users
-    
+
     def get_next_refresh_time(self, user_id: str) -> datetime:
         user_data = self.get(user_id)
         return self.get_refresh_time_from_data(user_data)
@@ -93,7 +92,7 @@ class UserStore:
         file_path = self._get_user_file_path(user_id)
         data = self.serialize(messenger_type, user_data)
         try:
-            with open(file_path, 'w') as f:
+            with get_environment_config().state.write_text(file_path) as f:
                 yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
             logger.debug('Saved user data', extra={'user_id': user_id})
         except OSError as e:
@@ -109,23 +108,16 @@ class UserStore:
             'updated_at': updated_at or datetime.now(timezone.utc),
             'username': user_data.get('username'),
         }
-    
+
     ### PRIVATE METHODS ###
 
-    def _ensure_directory(self):
-        if not os.path.exists(self._users_path):
-            logger.info('Creating users directory')
-            os.makedirs(self._users_path)
-    
-    def _get_user_file_path(self, user_id: str) -> str:
+    def _get_user_file_path(self, user_id: str) -> pathlib.Path:
         safe_id = str(user_id).replace('/', '_').replace('\\', '_')
-        return os.path.join(self._users_path, f"{safe_id}.yml")
-    
+        return self._users_path / f"{safe_id}.yml"
+
     def __init__(self):
-        env_config = get_environment_config()
-        self._users_path = f"{env_config.data_path}/users"
-        self._ensure_directory()
-    
+        self._users_path = pathlib.Path("users")
+
 
 _user_store: UserStore | None = None
 
