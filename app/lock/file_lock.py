@@ -48,7 +48,7 @@ class FileLock(Lock):
             True if lock was successfully acquired, False otherwise.
         """
         try:
-            self._cleanup_stale_lock()
+            await self._cleanup_stale_lock()
             self.lock_dir.mkdir(parents=True, exist_ok=False)
 
             locktime = time.time()
@@ -171,7 +171,7 @@ class FileLock(Lock):
 
     async def wait_for_unlock(self):
         """Wait until the lock becomes available."""
-        while self.is_locked():
+        while await self.is_locked():
             await asyncio.sleep(1)
 
     ### PRIVATE METHODS ###
@@ -184,14 +184,14 @@ class FileLock(Lock):
         except OSError:
             pass
 
-    def _cleanup_stale_lock(self):
+    async def _cleanup_stale_lock(self):
         """Remove stale lock directory if it exists and is stale."""
         if not self.lock_dir.exists():
             return
 
-        can_take_over = self.can_take_over_lock()
+        can_take_over = await self.can_take_over_lock()
 
-        if not can_take_over and self.is_locked():
+        if not can_take_over and await self.is_locked():
             return
 
         logger.debug("Removing stale lock")
