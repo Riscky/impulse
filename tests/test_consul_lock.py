@@ -1,6 +1,8 @@
 """Unit tests for app.lock.consul_lock module."""
 
 import asyncio
+import base64
+import json
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -130,6 +132,7 @@ class TestConsulLockSessionApis:
                 "Name": "IMPulse primary (test-host:12345)",
                 "TTL": "30s",
                 "Behavior": "release",
+                "LockDelay": "0s",
             },
             params={"dc": "dc1"},
         )
@@ -195,11 +198,12 @@ class TestConsulLockStateMethods:
 
     @pytest.mark.asyncio
     async def test_get_lock_info_reads_node_and_pid(self, consul_lock):
+        value_b64 = base64.b64encode(json.dumps({"Node": "host-b", "PID": "999"}).encode()).decode()
         with patch.object(
             consul_lock,
             "_get_lock_record",
             new_callable=AsyncMock,
-            return_value=[{"Value": {"Node": "host-b", "PID": "999"}}],
+            return_value={"Value": value_b64},
         ):
             hostname, pid = await consul_lock.get_lock_info()
 
@@ -220,6 +224,12 @@ class TestConsulLockStateMethods:
             assert await consul_lock.is_locked() is True
 
         with patch.object(consul_lock, "_get_lock_record", new_callable=AsyncMock, return_value=None):
+            assert await consul_lock.is_locked() is False
+
+        with patch.object(consul_lock, "_get_lock_record", new_callable=AsyncMock, return_value={"Session": None}):
+            assert await consul_lock.is_locked() is False
+
+        with patch.object(consul_lock, "_get_lock_record", new_callable=AsyncMock, return_value={}):
             assert await consul_lock.is_locked() is False
 
 

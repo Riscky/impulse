@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import socket
@@ -80,6 +81,7 @@ class ConsulLock(Lock):
         except RuntimeError:
             logger.warning("Event loop not running; Consul session cannot be renewed")
 
+        self._active = True
         self._heartbeat_task = loop.create_task(self._heartbeat())
         return True
 
@@ -95,6 +97,9 @@ class ConsulLock(Lock):
                 "Name": f"IMPulse primary ({self._hostname}:{self._pid})",
                 "TTL": f"{self.SESSION_TTL}s",
                 "Behavior": "release",
+                # Since we use a heartbeat to renew the session, we can set LockDelay to 0s to avoid
+                # waiting before another client can acquire the lock.
+                "LockDelay": "0s",
             }
             params = {"dc": self._dc} if self._dc else None
             request = await self.http_session.put("/v1/session/create", json=data, params=params)
@@ -159,8 +164,10 @@ class ConsulLock(Lock):
             return None, None
 
         try:
-            hostname = record[0].get("Value").get("Node")
-            pid = record[0].get("Value").get("PID")
+            raw = record.get("Value")
+            value = json.loads(base64.b64decode(raw).decode()) if isinstance(raw, str) else raw
+            hostname = value.get("Node")
+            pid = value.get("PID")
             return hostname, pid
         except (AttributeError, KeyError, TypeError, ValueError, UnicodeDecodeError):
             return None, None
@@ -174,7 +181,7 @@ class ConsulLock(Lock):
         """
 
         record = await self._get_lock_record()
-        return record is not None
+        return bool(record and record.get("Session"))
 
     # Optionally, release the lock.
     async def release_lock(self):
