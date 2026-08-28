@@ -1,4 +1,4 @@
-import os
+import pathlib
 import threading
 from datetime import datetime, timezone
 from typing import Any
@@ -31,11 +31,9 @@ class MaintenanceStore:
     _ICS_FILENAME = "windows.ics"
 
     def __init__(self):
-        env_config = get_environment_config()
-        self._dir = os.path.join(env_config.data_path, "maintenance")
-        self._file = os.path.join(self._dir, self._ICS_FILENAME)
+        self._dir = pathlib.Path("maintenance")
+        self._file = self._dir / self._ICS_FILENAME
         self._lock = threading.Lock()
-        self._ensure_dir()
 
     def load_windows(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -65,16 +63,9 @@ class MaintenanceStore:
             )
             return len(expired)
 
-    def _ensure_dir(self) -> None:
-        if not os.path.exists(self._dir):
-            os.makedirs(self._dir)
-            logger.info("Created maintenance directory", extra={"path": self._dir})
-
     def _read_windows_from_disk(self) -> list[dict[str, Any]]:
-        if not os.path.exists(self._file):
-            return []
         try:
-            with open(self._file, "rb") as f:
+            with get_environment_config().state.read_bytes(self._file) as f:
                 cal = Calendar.from_ical(f.read().decode())
             windows = []
             for component in cal.walk():
@@ -83,6 +74,8 @@ class MaintenanceStore:
                     if window:
                         windows.append(window)
             return windows
+        except FileNotFoundError:
+            return []
         except Exception as e:  # noqa: BLE001
             logger.error("Failed to load maintenance store", extra={"error": str(e), "path": self._file})
             return []
@@ -100,7 +93,7 @@ class MaintenanceStore:
                 if event:
                     cal.add_component(event)
 
-            with open(self._file, "wb") as f:
+            with get_environment_config().state.write_bytes(self._file) as f:
                 f.write(cal.to_ical())
 
             logger.debug("Saved maintenance windows", extra={"count": len(windows)})
