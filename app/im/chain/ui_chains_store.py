@@ -1,5 +1,5 @@
 import json
-import os
+import pathlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -91,17 +91,10 @@ def _occurrence_overlaps_range(
 
 class UIChainsStore:
     def __init__(self):
-        env_config = get_environment_config()
-        self.ui_chains_dir = os.path.join(env_config.data_path, "ui_chains")
-        self._ensure_directory_exists()
+        self.ui_chains_dir = pathlib.Path("ui_chains")
 
-    def _ensure_directory_exists(self) -> None:
-        if not os.path.exists(self.ui_chains_dir):
-            os.makedirs(self.ui_chains_dir)
-            logger.info("Created ui_chains directory", extra={"path": self.ui_chains_dir})
-
-    def _calendar_path(self, chain_name: str) -> str:
-        return os.path.join(self.ui_chains_dir, _chain_name_to_filename(chain_name))
+    def _calendar_path(self, chain_name: str) -> pathlib.Path:
+        return self.ui_chains_dir / _chain_name_to_filename(chain_name)
 
     def load_shifts(self, chain_name: str) -> list[dict[str, Any]]:
         if not chain_name:
@@ -127,13 +120,14 @@ class UIChainsStore:
         return len(expired)
 
     def prune_all(self, now: datetime | None = None) -> int:
-        if not os.path.exists(self.ui_chains_dir):
+        state = get_environment_config().state
+        if not state.exists(self.ui_chains_dir):
             return 0
         removed = 0
-        for filename in os.listdir(self.ui_chains_dir):
-            if not filename.endswith(".ics"):
+        for filename in state.list_keys(self.ui_chains_dir):
+            if filename.suffix != ".ics":
                 continue
-            removed += self.prune_expired_shifts(filename[:-4], now)
+            removed += self.prune_expired_shifts(filename.stem, now)
         return removed
 
     def filter_retained_shifts(
@@ -144,12 +138,10 @@ class UIChainsStore:
 
     def _read_shifts_from_disk(self, chain_name: str) -> list[dict[str, Any]]:
         path = self._calendar_path(chain_name)
-        if not os.path.exists(path):
-            return []
 
         try:
-            with open(path, "rb") as f:
-                cal = Calendar.from_ical(f.read().decode())
+            with get_environment_config().state.read_text(path) as f:
+                cal = Calendar.from_ical(f.read())
 
             shifts = []
             for component in cal.walk():
@@ -158,6 +150,8 @@ class UIChainsStore:
                     if shift:
                         shifts.append(shift)
             return shifts
+        except FileNotFoundError:
+            return []
         except Exception as e:  # noqa: BLE001
             logger.error("Failed to load ui chains", extra={"error": str(e), "chain": chain_name})
             return []
@@ -176,7 +170,7 @@ class UIChainsStore:
                 if event:
                     cal.add_component(event)
 
-            with open(path, "wb") as f:
+            with get_environment_config().state.write_bytes(path) as f:
                 f.write(cal.to_ical())
 
             logger.debug("Saved ui chains", extra={"chain": chain_name, "count": len(shifts)})
