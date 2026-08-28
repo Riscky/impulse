@@ -7,15 +7,16 @@ from pathlib import Path
 
 from app.config.environment import get_environment_config
 from app.logging import logger
+from app.lock.lock import Lock
 
 
-class FileLock:
+class FileLock(Lock):
     """
     File-based distributed lock for High Availability deployments.
-    
+
     Uses a directory-based lock with heartbeat mechanism to detect stale locks.
     Designed for network filesystems where multiple instances may run simultaneously.
-    
+
     Note: For reliable operation on network filesystems, ensure:
     - NTP is configured for time synchronization between hosts
     - STALE_SEC > HEARTBEAT_SEC * 2 for adequate safety margin
@@ -42,16 +43,16 @@ class FileLock:
     def acquire_lock(self) -> bool:
         """
         Attempt to acquire the lock.
-        
+
         Returns:
             True if lock was successfully acquired, False otherwise.
         """
         try:
             self._cleanup_stale_lock()
             self.lock_dir.mkdir(parents=True, exist_ok=False)
-            
+
             locktime = time.time()
-            
+
             try:
                 with open(self.heartbeat_path, "w") as f:
                     f.write(str(locktime))
@@ -65,12 +66,12 @@ class FileLock:
                 logger.error(f"Lock file write failed: {e}")
                 self._cleanup_failed_acquisition()
                 return False
-            
+
             if not self._verify_ownership():
                 logger.error("Ownership verification failed")
                 self._cleanup_failed_acquisition()
                 return False
-            
+
             self._active = True
             self._heartbeat_failures = 0
             try:
@@ -78,10 +79,10 @@ class FileLock:
                 self._heartbeat_task = loop.create_task(self._heartbeat())
             except RuntimeError:
                 logger.warning("Event loop not running")
-            
+
             logger.debug("Lock acquired")
             return True
-            
+
         except FileExistsError:
             logger.debug("Lock held by another instance")
             return False
@@ -92,7 +93,7 @@ class FileLock:
     def can_take_over_lock(self) -> bool:
         """
         Check if we can immediately take over the lock from a dead process.
-        
+
         Returns:
             True if hostname and boot_id match and the process is not running.
         """
@@ -100,15 +101,15 @@ class FileLock:
             stored_hostname = self.host_path.read_text().strip()
             if stored_hostname != self._hostname:
                 return False
-            
+
             stored_boot_id = self.boot_id_path.read_text().strip()
             if stored_boot_id != (self._boot_id or ""):
                 return False
-            
+
             stored_pid = int(self.pid_path.read_text().strip())
             if self._is_process_running(stored_pid):
                 return False
-            
+
             logger.debug(f"Previous master (PID {stored_pid}) on same host/boot is dead, taking over")
             return True
         except (ValueError, OSError):
@@ -117,7 +118,7 @@ class FileLock:
     def get_lock_info(self) -> tuple[str | None, str | None]:
         """
         Get information about the current lock holder.
-        
+
         Returns:
             Tuple of (hostname, pid) or (None, None) if not available.
         """
@@ -133,7 +134,7 @@ class FileLock:
     def is_locked(self) -> bool:
         """
         Check if the lock is currently held by any instance.
-        
+
         Returns:
             True if lock exists and heartbeat is fresh, False otherwise.
         """
@@ -158,9 +159,9 @@ class FileLock:
             except asyncio.CancelledError:
                 pass
             self._heartbeat_task = None
-        
+
         self._active = False
-        
+
         if self.lock_dir.exists():
             try:
                 shutil.rmtree(self.lock_dir)
@@ -187,12 +188,12 @@ class FileLock:
         """Remove stale lock directory if it exists and is stale."""
         if not self.lock_dir.exists():
             return
-        
+
         can_take_over = self.can_take_over_lock()
-        
+
         if not can_take_over and self.is_locked():
             return
-            
+
         logger.debug("Removing stale lock")
         shutil.rmtree(self.lock_dir, ignore_errors=True)
 
@@ -215,7 +216,7 @@ class FileLock:
                     break
             else:
                 self._heartbeat_failures = 0
-            
+
             await asyncio.sleep(self.HEARTBEAT_SEC)
 
     @staticmethod
@@ -229,14 +230,14 @@ class FileLock:
     def _update(self) -> bool:
         """
         Update the heartbeat file.
-        
+
         Returns:
             True if update was successful, False otherwise.
         """
         if not self._verify_ownership():
             logger.error("Ownership lost")
             return False
-        
+
         locktime = time.time()
         try:
             with open(self.heartbeat_path, "w") as f:
@@ -249,7 +250,7 @@ class FileLock:
     def _verify_ownership(self) -> bool:
         """
         Verify that this instance owns the lock.
-        
+
         Returns:
             True if this instance owns the lock, False otherwise.
         """

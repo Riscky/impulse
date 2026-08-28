@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.config.config import get_config
 from app.config.validation import MessengerType
-from app.file_lock import FileLock
+from app.lock.file_lock import FileLock
 from app.im.chain.ui_chains_store import ui_chains_store
 from app.im.channel_manager import ChannelManager
 from app.im.helpers import get_application
