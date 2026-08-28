@@ -1,6 +1,5 @@
 import asyncio
 import os
-import shutil
 import socket
 import time
 from pathlib import Path
@@ -27,7 +26,8 @@ class FileLock:
 
     def __init__(self):
         env_config = get_environment_config()
-        self.lock_dir = Path(f"{env_config.data_path}/.lock.d")
+        self.state = env_config.state
+        self.lock_dir = Path(".lock.d")
         self.heartbeat_path = self.lock_dir / "heartbeat"
         self.pid_path = self.lock_dir / "pid"
         self.host_path = self.lock_dir / "host"
@@ -48,18 +48,17 @@ class FileLock:
         """
         try:
             self._cleanup_stale_lock()
-            self.lock_dir.mkdir(parents=True, exist_ok=False)
-            
+
             locktime = time.time()
             
             try:
-                with open(self.heartbeat_path, "w") as f:
+                with self.state.write_text(self.heartbeat_path) as f:
                     f.write(str(locktime))
-                with open(self.pid_path, "w") as f:
+                with self.state.write_text(self.pid_path) as f:
                     f.write(str(self._pid))
-                with open(self.host_path, "w") as f:
+                with self.state.write_text(self.host_path) as f:
                     f.write(self._hostname)
-                with open(self.boot_id_path, "w") as f:
+                with self.state.write_text(self.boot_id_path) as f:
                     f.write(self._boot_id or "")
             except OSError as e:
                 logger.error(f"Lock file write failed: {e}")
@@ -92,23 +91,26 @@ class FileLock:
     def can_take_over_lock(self) -> bool:
         """
         Check if we can immediately take over the lock from a dead process.
-        
+
         Returns:
             True if hostname and boot_id match and the process is not running.
         """
         try:
-            stored_hostname = self.host_path.read_text().strip()
+            with self.state.read_text(self.host_path) as f:
+                stored_hostname = f.read().strip()
             if stored_hostname != self._hostname:
                 return False
-            
-            stored_boot_id = self.boot_id_path.read_text().strip()
+
+            with self.state.read_text(self.boot_id_path) as f:
+                stored_boot_id = f.read().strip()
             if stored_boot_id != (self._boot_id or ""):
                 return False
-            
-            stored_pid = int(self.pid_path.read_text().strip())
+
+            with self.state.read_text(self.pid_path) as f:
+                stored_pid = int(f.read().strip())
             if self._is_process_running(stored_pid):
                 return False
-            
+
             logger.debug(f"Previous master (PID {stored_pid}) on same host/boot is dead, taking over")
             return True
         except (ValueError, OSError):
@@ -117,13 +119,15 @@ class FileLock:
     def get_lock_info(self) -> tuple[str | None, str | None]:
         """
         Get information about the current lock holder.
-        
+
         Returns:
             Tuple of (hostname, pid) or (None, None) if not available.
         """
         try:
-            hostname = self.host_path.read_text().strip()
-            pid = self.pid_path.read_text().strip()
+            with self.state.read_text(self.host_path) as f:
+                hostname = f.read().strip()
+            with self.state.read_text(self.pid_path) as f:
+                pid = f.read().strip()
             return hostname, pid
         except FileNotFoundError:
             return None, None
@@ -133,14 +137,15 @@ class FileLock:
     def is_locked(self) -> bool:
         """
         Check if the lock is currently held by any instance.
-        
+
         Returns:
             True if lock exists and heartbeat is fresh, False otherwise.
         """
-        if not self.lock_dir.exists():
+        if not self.state.exists(self.lock_dir):
             return False
         try:
-            locktime = float(self.heartbeat_path.read_text().strip())
+            with self.state.read_text(self.heartbeat_path) as f:
+                locktime = float(f.read().strip())
             elapsed = time.time() - locktime
             return elapsed <= self.STALE_SEC
         except FileNotFoundError:
@@ -160,10 +165,10 @@ class FileLock:
             self._heartbeat_task = None
         
         self._active = False
-        
-        if self.lock_dir.exists():
+
+        if self.state.exists(self.lock_dir):
             try:
-                shutil.rmtree(self.lock_dir)
+                self.state.delete_recursive(self.lock_dir)
                 logger.info("Lock released")
             except OSError as e:
                 logger.warning(f"Lock release failed: {e}")
@@ -178,14 +183,14 @@ class FileLock:
     def _cleanup_failed_acquisition(self):
         """Clean up after a failed lock acquisition attempt."""
         try:
-            if self.lock_dir.exists():
-                shutil.rmtree(self.lock_dir, ignore_errors=True)
+            if self.state.exists(self.lock_dir):
+                self.state.delete_recursive(self.lock_dir)
         except OSError:
             pass
 
     def _cleanup_stale_lock(self):
         """Remove stale lock directory if it exists and is stale."""
-        if not self.lock_dir.exists():
+        if not self.state.exists(self.lock_dir):
             return
         
         can_take_over = self.can_take_over_lock()
@@ -194,7 +199,7 @@ class FileLock:
             return
             
         logger.debug("Removing stale lock")
-        shutil.rmtree(self.lock_dir, ignore_errors=True)
+        self.state.delete_recursive(self.lock_dir)
 
     def _get_boot_id(self) -> str | None:
         try:
@@ -239,7 +244,7 @@ class FileLock:
         
         locktime = time.time()
         try:
-            with open(self.heartbeat_path, "w") as f:
+            with self.state.write_text(self.heartbeat_path) as f:
                 f.write(str(locktime))
             return True
         except OSError as e:
@@ -249,13 +254,16 @@ class FileLock:
     def _verify_ownership(self) -> bool:
         """
         Verify that this instance owns the lock.
-        
+
         Returns:
             True if this instance owns the lock, False otherwise.
         """
         try:
-            hostname = self.host_path.read_text().strip()
-            pid = self.pid_path.read_text().strip()
+            with self.state.read_text(self.host_path) as f:
+                hostname = f.read().strip()
+            with self.state.read_text(self.pid_path) as f:
+                pid = f.read().strip()
+
             return hostname == self._hostname and pid == str(self._pid)
         except (FileNotFoundError, OSError):
             return False
