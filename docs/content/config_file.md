@@ -11,13 +11,13 @@
   margin-top: 1.5em;
   margin-bottom: 0.75em;
   text-transform: none;
-}  
+}
 </style>
 
 IMPulse uses a single configuration file `impulse.yml`. You can customize its location using the `CONFIG_PATH`[↰](envs.md) environment variable.
 
 The configuration can be [reloaded](concepts/check.md) while IMPulse is running without requiring a restart.
-    
+
 !!! info "Required fields"
 
     Fields marked with "*" are mandatory within their parent section, but only if that parent section is present in the configuration.
@@ -32,7 +32,7 @@ Below are all the configuration options supported by IMPulse.
 ### general.timezone
 
 - **description:** default timezone (used for [Freeze](concepts/incident.md#freeze) delay)
-- **type:** string 
+- **type:** string
 - **default value:** UTC
 
 ### general.week_start
@@ -120,6 +120,76 @@ Below are all the configuration options supported by IMPulse.
 - **type:** string
 - **default value:** 90d
 - **allowed values:** `wait` instruction [format](config_file.md/#messengerchains)
+
+## lock
+
+- **description:** primary/standby lock settings used for leader election in high availability mode
+- **type:** dict
+
+### lock.type
+
+- **description:** lock backend type
+- **type:** string
+- **default value:** `file`
+- **allowed values:**
+  - `file` - local filesystem lock (creates `.lock.d` in `DATA_PATH`)
+  - `consul` - distributed lock using Consul KV/session
+
+### lock.consul
+
+- **available when:** `lock.type` is `consul`
+- **description:** Consul lock backend settings
+- **type:** dict
+- **examples:**
+
+  ```yaml
+  lock:
+    type: consul
+    consul:
+    host: 127.0.0.1
+    port: 8500
+    scheme: http
+    datacenter: dc1
+    token: "${CONSUL_HTTP_TOKEN}"
+    lock_key: service/impulse/leader
+  ```
+
+### lock.consul.host
+
+- **description:** Consul host
+- **type:** string
+- **default value:** `127.0.0.1`
+
+### lock.consul.port
+
+- **description:** Consul port
+- **type:** int
+- **default value:** `8500`
+
+### lock.consul.scheme
+
+- **description:** Consul URL scheme
+- **type:** string
+- **default value:** `http`
+- **allowed values:** `http`, `https`
+
+### lock.consul.datacenter
+
+- **description:** Consul datacenter
+- **type:** string
+- **default value:** `null`
+
+### lock.consul.token
+
+- **description:** Consul ACL token
+- **type:** string
+- **default value:** `null`
+
+### lock.consul.lock_key
+
+- **description:** Consul KV key used for lock ownership
+- **type:** string
+- **default value:** `service/impulse/leader`
 
 ## inhibit_rules
 
@@ -217,7 +287,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** escallation chains (policies) - notification sequences for incident escalation. Referenced in the [route](#route) section to determine which chains apply to which incidents.
 - **type:** dict
 - **details:**
-    
+
     !!! note ""
         There are 4 chain types: [simple](#simple-chains), [schedule](#schedule-chains), [cloud](#cloud-chains), [ui](#ui-chains). See their description below.
 
@@ -349,14 +419,14 @@ Below are all the configuration options supported by IMPulse.
     !!! note ""
 
         IMPulse evaluates matchers from top to bottom. If a `matcher` matches the current time, the corresponding `steps` defined for that `matcher` are selected
-        
+
         **&lt;schedule&gt;.matcher**
 
         - **description:** datetime matcher which will be compared with current datetime
         - **type:** dict
 
         **&lt;schedule&gt;.matcher.start_day_expr** *
-        
+
         - **description:** date matching strategy
         - **type:** string
         - **allowed values:**
@@ -364,28 +434,28 @@ Below are all the configuration options supported by IMPulse.
             - "dom" - day of month
             - "date" - exact date
             - "dow % 2" - least positive remainder (works with "dow", "dom")
-        
+
         **&lt;schedule&gt;.matcher.start_day_values** *
-        
+
         - **description:** values for the expression **start_day_expr**
         - **type:** list
         - **allowed values:**
             - for `dow`: 0 to 7 (like in [cron](https://en.wikipedia.org/wiki/Cron)) or "Sun", "Mon"...
             - for `dom`: 1 to 31
             - for `date`: "2024-12-24" format
-        
+
         **&lt;schedule&gt;.matcher.start_time**
-        
+
         - **description:** local time
         - **type:** string
         - **allowed values:** "HH:MM" format (24-hour)
-        
+
         **&lt;schedule&gt;.matcher.duration**
-        
+
         - **description:** duration of the active window
         - **type:** string
         - **allowed values:** `wait` instruction [format](config_file.md/#messengerchains)
-        
+
         **&lt;schedule&gt;.steps** *
 
         - **description:** list of chain steps
@@ -417,7 +487,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** a chain that allows you to define dynamic chains using calendar providers (e.g., Google).
 - **type:** dict
 - **details:**
-    
+
     !!! note ""
         **Configure**
 
@@ -508,7 +578,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** a chain managed from the UI.
 - **type:** dict
 - **details:**
-    
+
     !!! note ""
         Use UI chains for on-call rotations and quick shift updates without editing the config file.
 
@@ -537,7 +607,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** Messenger groups
 - **type:** dict
 - **details:**
-    
+
     !!! note ""
         Instructions how to get groups `id`: [Slack](integrations/messengers/slack.md#get-group-id), [Mattermost](integrations/messengers/mattermost.md#get-group-id)
 
@@ -568,7 +638,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** users declaration. Defines users used in [chains](#messengerchains) for direct notifications.
 - **type:** dict
 - **details:**
-    
+
     !!! note ""
         Instructions how to find users `id`: [Slack](./integrations/messengers/slack.md#get-user-id), [Mattermost](./integrations/messengers/mattermost.md#get-user-id), [Telegram](./integrations/messengers/telegram.md#get-user-id)
 
@@ -622,7 +692,7 @@ Below are all the configuration options supported by IMPulse.
 - **type:** dict
 - **[special variables](concepts/special_variables.md):** `incident`, `payload`, `parents`, `childs`, `incidents` (deprecated)
 - **details:**
-    
+
     !!! note ""
         IMPulse uses [jinja2 templates](https://pypi.org/project/Jinja2/) to set messages format. And you can modify it.
 
@@ -800,7 +870,7 @@ Below are all the configuration options supported by IMPulse.
 - **type:** dict
 - **[special variables](concepts/special_variables.md):** `incident` supported
 - **details:**
-    
+
     !!! note ""
         IMPulse uses [Jinja](https://pypi.org/project/Jinja2/) templates to format task summary and description. You can customize these templates to match your requirements.
 
@@ -987,7 +1057,7 @@ Below are all the configuration options supported by IMPulse.
 - **description:** the default column sorting order
 - **type:** list
 - **details:**
-    
+
     !!! note ""
         Sorting contains a list of column names and their sorting methods. There are three sorting methods:
 

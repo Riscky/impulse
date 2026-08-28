@@ -66,6 +66,16 @@ incident:  # incidents behavior options
     resolved: 12h  # after this time, incident status changes from 'resolved' to 'closed' if no alerts appear
     closed: 90d  # after this time, 'closed' incident will be deleted
 
+lock:  # primary/standby lock settings for high availability mode
+  type: file  # lock backend type: file or consul
+  # consul:  # consul lock settings (used only when type is consul)
+  #   host: 127.0.0.1
+  #   port: 8500
+  #   scheme: http
+  #   datacenter: dc1
+  #   token: '{{ env["CONSUL_HTTP_TOKEN"] }}'
+  #   lock_key: service/impulse/leader
+
 route:  # incident routing rules based on alert fields
   channel: incidents_default  # default channel where incidents will be created if they don't match any matchers
   chain: devops  # default chain to notify users if alert don't match any matchers inside route.routes

@@ -50,6 +50,7 @@ class ConsulLockConfig(BaseModel):
     port: int = Field(8500, description="Consul port")
     scheme: Literal["http", "https"] = Field("http", description="Consul url scheme")
     datacenter: str | None = Field(None, description="Consul datacenter")
+    # TODO: allow token to be set via the CONSUL_HTTP_TOKEN environment variable for security reasons
     token: str | None = Field(None, description="Consul ACL token")
     lock_key: str = Field("service/impulse/leader", description="Consul KV key used for lock ownership")
 
